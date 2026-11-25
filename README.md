@@ -25,7 +25,7 @@ The current source builds against these versions:
 
 | Dependency            | Current version |
 | --------------------- | --------------- |
-| Go                    | 1.26            |
+| Go                    | 1.26.11         |
 | Kubernetes Go modules | 0.36.2          |
 | CAPO API module       | 0.14.6          |
 | controller-runtime    | 0.24.1          |
@@ -184,6 +184,10 @@ helm upgrade \
 ## Development
 
 Release tags, artifact version mapping, the stability notice before `v1`, and the publication workflow are documented in [Releasing and versioning](docs/releasing.md).
+
+Image publication uses the Azimuth shared action for multi-architecture builds, Grype scanning, and image signing.
+Native smoke tests run after the shared action succeeds.
+See [Image vulnerability checks](docs/releasing.md#image-vulnerability-checks) for the scan policy.
 
 ### Build
 

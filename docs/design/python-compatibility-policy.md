@@ -3,11 +3,12 @@
 ## Baseline and purpose
 
 The replacement contract is based on Python controller release `0.15.0` at commit [`f14d860`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca).
-The released code is the observed runtime baseline, while its README and change history record intended behavior and known corrections.
-When those sources disagree, this document records the replacement decision explicitly.
+The released code defines the observed runtime behavior; its README and change history record intended behavior and known corrections.
+This document records the replacement decision when those sources disagree.
 
-The first goal is a safe replacement for that controller, not a broader cleanup service.
-The Janitor remains a generic CAPO and OpenStack component: one deployment is an integration target, not a permanent product-specific compatibility boundary.
+The first goal is to replace that controller safely within its existing cleanup scope.
+The Janitor remains a generic CAPO and OpenStack component.
+A particular deployment is a validation target, not a permanent compatibility boundary.
 Legacy finalizers, annotations, and selectors remain only where replacement compatibility requires them.
 
 The first replacement release supports:
@@ -19,7 +20,7 @@ The first replacement release supports:
 
 All other identity sources, authentication types, API versions, and cleanup targets are outside this release.
 Unsupported input must fail before any OpenStack discovery or deletion request.
-Future support is a separate compatibility decision and is not constrained by a particular deployment.
+Future support requires a separate compatibility decision and is not limited by a particular deployment.
 
 The only user-selectable cleanup policies remain:
 
@@ -73,7 +74,7 @@ The released Python controller gates workload LB cleanup on CAPO API server load
 That gate was added in [PR #218](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/218) and can leave OCCM workload LBs behind when the API server uses another exposure mechanism.
 [PR #261](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/261) removed the gate, but it also swallowed Octavia list failures.
 
-The Go controller keeps the gate removal and does not copy the fail-open error handling:
+The Go controller removes the gate and treats incomplete inventory as an error:
 
 1. list every load balancer page in the authenticated project
 2. select candidates by the exact Python `kube_service_<cluster>_` name prefix
@@ -125,10 +126,10 @@ The credential transition requires all of the following:
 - no other `OpenStackCluster` in the same namespace directly references the Secret
 
 When the annotation is absent or is not exact `delete`, the application credential and Secret are preserved.
-The delete annotation is for a Secret and application credential dedicated to this cluster.
+The delete annotation assumes that the Secret and application credential are dedicated to this cluster.
 
 Before saving the first checkpoint, the controller lists `OpenStackCluster` objects directly from the API server.
-A different object UID in the same namespace with the same `identityRef.name` and type `Secret` or an empty type counts as another reference.
+A cluster with a different UID counts as another reference if it is in the same namespace, has the same `identityRef.name`, and uses type `Secret` or an empty type.
 The check includes paused and deleting clusters and does not require a matching `cloudName`.
 If another reference exists, the controller preserves the credential and Secret and removes only its own finalizer after resource cleanup and the usual input and finalizer checks.
 It does not create a checkpoint in this case.
@@ -146,7 +147,7 @@ It contains no Secret data.
 On resume, the controller checks for other references again before each credential or Secret DELETE.
 Another reference leaves the checkpoint and finalizer in place and defers further deletion with a five-second requeue.
 
-An application credential DELETE `401`, `403`, timeout, rate limit, server error, or unclassified response does not advance the checkpoint.
+A credential DELETE that fails with `401`, `403`, a timeout, a rate limit, a server error, or an unclassified response does not advance the checkpoint.
 The controller retains the Secret and finalizer, reports blocked cleanup, and retries the exact operation or waits for manual recovery.
 An initial authentication failure, catalog failure, or Keystone base-URL `404` never proves that the credential is absent.
 

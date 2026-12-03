@@ -4,16 +4,16 @@
 
 This repository is the Go replacement for the Python [`cluster-api-janitor-openstack`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack) controller.
 The compatibility baseline is Python `0.15.0` at `f14d860`.
-The replacement keeps its finalizer and deletion scope and fixes confirmed failure behavior.
+The replacement preserves the finalizer and cleanup scope while fixing confirmed failure cases.
 The replacement release covers CAPO `OpenStackCluster` `v1beta1`, a directly referenced Secret, explicit `v3applicationcredential` authentication, and the resource types cleaned by Python.
 
-The rewrite follows TDD: the user stories below describe observable outcomes, and the implementation must provide named tests for them.
+The rewrite follows TDD: each story describes an observable outcome that must have named tests.
 
-Scaffolding tool: **kubebuilder**.
+The project is scaffolded with **Kubebuilder**.
 
 Detailed decisions, selectors, observable outcomes, and regression evidence are recorded in the [compatibility policy](docs/design/python-compatibility-policy.md), [ownership matrix](docs/design/resource-ownership-matrix.md), [behavior matrix](docs/design/cleanup-behaviour-matrix.md), and [regression ledger](docs/design/python-regression-ledger.md).
-A settled story is a target contract, not a claim that the active runtime implements it.
-The user choices remain the existing volume policy and explicit deletion of the direct application credential and Secret.
+The stories define target behavior; implementation and validation status are recorded below.
+The rewrite retains the existing volume policy and explicit opt-in to delete the referenced application credential and Secret.
 
 ---
 
@@ -29,12 +29,14 @@ The user choices remain the existing volume policy and explicit deletion of the 
 ### Covered Features
 
 **OpenStack Authentication**
+
 - Only `v3applicationcredential`
 - X-Auth-Token management (refresh with asyncio mutex)
 - Custom CA certificate support (cacert from K8s secret)
 - Service catalog filtered by interface (public/internal/admin) and region
 
 **Resource Filtering**
+
 - Floating IPs: description `"Floating IP for Kubernetes external service … from cluster <name>"`
 - Octavia Load Balancers: name `kube_service_<cluster>_*`
 - Security Groups: description `"Security Group for Service LoadBalancer in cluster <name>"`
@@ -42,16 +44,19 @@ The user choices remain the existing volume policy and explicit deletion of the 
 - Cinder Snapshots: same cluster metadata
 
 **Deletion Policy**
+
 - Volumes: configurable via env var `CAPI_JANITOR_DEFAULT_VOLUMES_POLICY` (default `delete`) and annotation `janitor.capi.stackhpc.com/volumes-policy` per cluster
-- Application Credential: deleted if annotation `janitor.capi.stackhpc.com/credential-policy: delete` on the secret AND it is the last finalizer
+- Application Credential: deleted when annotation `janitor.capi.stackhpc.com/credential-policy: delete` is set on the Secret and the Janitor is the last finalizer
 
 **Kubernetes Lifecycle**
+
 - Finalizer `janitor.capi.stackhpc.com` on `OpenStackCluster`
 - Cluster name: label `cluster.x-k8s.io/cluster-name` takes priority, otherwise `metadata.name`
 - Retry via random annotation `janitor.capi.stackhpc.com/retry` (triggers a new event)
 - Configurable backoff `CAPI_JANITOR_RETRY_DEFAULT_DELAY` (default 60s)
 
 **Error Handling**
+
 - HTTP 400/409 during deletion: silent retry
 - HTTP 404 during catalog fetch: authentication considered failed (no fatal error)
 - HTTP 422 during finalizer patch: kopf `TemporaryError`
@@ -64,7 +69,7 @@ The user choices remain the existing volume policy and explicit deletion of the 
 | `test_openstack.py` | Successful auth, 404, missing interface, missing region, multiple services |
 | `test_operator.py` | FIP, LB, SG, volume, and snapshot filtering, plus `empty()`, `try_delete()`, event handling, and purge authentication errors |
 
-**Notable gap**: `test_purge_openstack_resources_success` is commented out (mock complexity).
+**Test gap:** `test_purge_openstack_resources_success` is commented out because of mock complexity.
 
 ### Helm Chart
 
@@ -870,16 +875,17 @@ Feature: Configuration via Environment Variables
 
 ### Epic 10 — Packaging and Deployment
 
-#### US10.1 — Secure Image (Nix Build)
+#### US10.1 — Secure Image (Docker Build)
 
 ```gherkin
 Feature: Secure OCI Image for the Go Operator
-  Scenario: Reproducible Nix build
+  Scenario: Pinned container build inputs
     Given the Go operator source code
-    And nixpkgs is pinned to an immutable revision and hash
-    When `nix-build nix -A image` is run
-    Then the manager binary is built with buildGoModule and CGO_ENABLED=0
-    And the image contains only the Nix closure required to run the binary
+    And the builder Go version comes from go.mod
+    And the distroless runtime image is pinned by digest
+    When make docker-build is run
+    Then the manager binary is built with CGO_ENABLED=0
+    And the runtime image includes the manager binary and system CA certificates
 
   Scenario: Image security
     Given the built image
@@ -921,28 +927,28 @@ Feature: Deployment via Helm Chart
 
 ```
 
-#### US10.3 — OCI Build via Nix (without Flake) and SBOM
+#### US10.3 — Docker/Make Image Builds and SBOM
 
 ```gherkin
-Feature: Reproducible OCI Build via Nix and SBOM Generation
-  Scenario: Build the amd64 image with Nix
-    Given the nix/default.nix file
-    When nix-build nix -A image is executed
-    Then an amd64 OCI image is produced (dockerTools.buildLayeredImage)
+Feature: Docker/Make Image Builds and SBOM Generation
+  Scenario: Build the amd64 image
+    Given the Dockerfile and Makefile
+    When make docker-build PLATFORM=linux/amd64 is executed
+    Then an amd64 OCI image is produced
     And the image runs as User 65532:65532
 
   Scenario: Build the arm64 image by cross compilation
-    Given the nix/default.nix file
-    When nix-build nix -A image-arm64 is executed
-    Then an arm64 OCI image is produced via pkgsCross.aarch64-multiplatform
-    And both images are combined into one manifest for both architectures via skopeo and docker manifest
+    Given the Dockerfile and Makefile
+    When make docker-build PLATFORM=linux/arm64 is executed
+    Then an arm64 OCI image is produced with the Go cross compiler
+    And CI publishes one manifest for both architectures
 
   Scenario: CycloneDX SBOM generation
-    Given the compiled Go binary
-    When nix-build nix -A sbom is executed
+    Given the published controller image
+    When make sbom IMG=<published-image> PLATFORM=linux/<architecture> is executed
     Then an sbom.cdx.json file in CycloneDX format is produced
-    And it lists all Go modules (extracted from the buildinfo embedded in the binary)
-    And it is retained as a release artifact with the source revision
+    And it lists Go modules from the binary's embedded build information
+    And it is retained as a CI artifact associated with the source revision
 ```
 
 #### US10.4 — Release Artifacts and Publication Safety
@@ -951,8 +957,8 @@ Feature: Reproducible OCI Build via Nix and SBOM Generation
 Feature: Verified Replacement Release
   Scenario: Pull request and release candidate validation
     Given source, dependency, packaging, or release configuration changes
-    When CI builds without publishing
-    Then GoReleaser, Nix, Helm, Kustomize, SBOM, checksum, and version checks pass
+    When the candidate CI checks run
+    Then GoReleaser, Docker/Make, Helm, Kustomize, SBOM, checksum, and version checks pass
 
   Scenario: A tag is published
     Given the exact candidate commit passed all release gates
@@ -962,7 +968,8 @@ Feature: Verified Replacement Release
 ```
 
 Artifact responsibilities are documented in [Releasing and versioning](docs/releasing.md#what-builds-each-artifact).
-Record the CAPO version used for release validation. A dependency upgrade is separate work unless the tested version blocks Python replacement.
+Record the CAPO version used for release validation.
+A dependency upgrade is separate work unless the tested version blocks Python replacement.
 
 #### US10.5 — Migration, Recovery, and Representative Validation
 
@@ -1134,9 +1141,11 @@ This checked list records the initial implementation pass, not replacement readi
 ### Replacement Release Work
 
 1. [x] Settle the Python `0.15.0` compatibility policy, ownership matrix, behavior matrix, and regression ledger
-2. [x] Use typed Gophercloud services to clean up floating IPs, load balancers, security groups, snapshots, and volumes. Remove the manual HTTP cleanup code
+2. [x] Use typed Gophercloud services to clean up floating IPs, load balancers, security groups, snapshots, and volumes.
+   Remove the manual HTTP cleanup code.
 3. [x] Add pause handling and watches for Secrets and CAPI Clusters, and enable leader election in deployments (US8.1–US9.1)
-4. [x] Implement the checkpoint for application credential and Secret deletion, including unit tests and envtest for recovery in US7.3. The checkpoint change is under review in PR #49
+4. [x] Implement the checkpoint for application credential and Secret deletion, including unit tests and envtest for recovery in US7.3.
+   The checkpoint change is tracked in PR #49.
 5. [ ] Pass the existing Azimuth cluster tests and the added [Janitor acceptance cases](docs/integration-testing.md) on the candidate commit, then confirm Python to Go migration in the representative environment
 6. [ ] Use the existing image and Helm publication workflow to release the validated commit
 
@@ -1144,7 +1153,7 @@ The first release replaces Python's current functionality, including the agreed 
 The additional cloud scenarios are implemented, but their live results are still pending.
 Broader Kind coverage, artifact parity, provenance, soak testing, and exhaustive regression ledger work remain follow-up work rather than prerequisites for this first release.
 
-## Final Result
+## Implementation Status
 
 The controller uses typed Gophercloud services for resource cleanup and patches finalizers without overwriting concurrent changes.
 Pause handling, Secret and Cluster watches, and credential deletion with checkpoints are implemented.
@@ -1155,7 +1164,7 @@ Live replacement validation and the first release are still pending.
 | OpenStack client | Gophercloud authentication and typed Neutron, Octavia, Cinder, and Keystone adapters exist. Target validation remains incomplete |
 | Active cleanup path | `purge.go` calls the typed resource runner. The manual HTTP cleanup code has been removed |
 | Controller | Pending cleanup is requeued. Finalizer patches check current inputs. Pause handling, watches, and credential checkpoints are implemented |
-| Packaging | Nix, SBOM, Helm, Kustomize, and GoReleaser exist. Checks across artifacts remain |
+| Packaging | Docker/Make, SBOM, Helm, Kustomize, and GoReleaser exist. Checks across artifacts remain |
 | Full workflow evidence | Unit tests and envtest cover conflicts, lifecycle changes, and checkpoint recovery. The Azimuth suite now includes real OpenStack cleanup checks. A passing live run and migration result are still needed |
 | Replacement readiness | Pending live validation. The first release scope is tracked in Replacement Release Work above |
 

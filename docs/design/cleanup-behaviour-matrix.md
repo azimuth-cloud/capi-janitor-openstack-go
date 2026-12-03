@@ -2,21 +2,18 @@
 
 ## How to read this document
 
-This matrix records the behaviour of the Python controller at
-[`cluster-api-janitor-openstack` `0.15.0`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca)
-and the target behavior for the Python replacement release.
+This matrix compares the behavior of [`cluster-api-janitor-openstack` `0.15.0`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca) with the target behavior for the replacement release.
 
 The rewrite keeps the same cleanup role.
-It replaces mechanisms specific to Kopf and fixes cases where the finalizer could be removed before cleanup was verified.
-The matrix states each changed outcome directly.
+It replaces Kopf-specific mechanisms and fixes cases where the finalizer could be removed before cleanup was verified.
 
-The replacement column states the target behavior directly:
+The replacement column uses these terms:
 
 - **Keep** means the observable behavior remains the same
 - **Defer** means the behavior is outside the replacement release
 - other rows describe an intentional bug fix or implementation change directly
 
-The Required test column describes the evidence needed before release, not necessarily one Go unit test.
+The **Required test** column describes release evidence, not necessarily a single Go unit test.
 Most rows should use automated Go unit tests, tests against a fake HTTP server, or envtest.
 Use real OpenStack for cloud behavior that these tests cannot prove.
 Use a representative Azimuth environment for full replacement and migration tests.
@@ -103,8 +100,7 @@ Use a representative Azimuth environment for full replacement and migration test
 
 ## Explicitly deferred work
 
-The following may be useful later, but adding them to the replacement release
-would make the rewrite larger than the Python role:
+The following work is outside the Python cleanup role and deferred from the replacement release:
 
 - deleting networks, subnets, routers, ports, servers, or keypairs
 - deleting infrastructure managed by CAPO
@@ -115,15 +111,13 @@ would make the rewrite larger than the Python role:
 - changing the finalizer value
 - taking responsibility for general CI project cleanup
 
-After the Go rewrite is stable, each item can be considered separately. It must
-not enter the replacement release as an undocumented convenience.
+After the Go rewrite is stable, each item can be considered separately.
+It must not enter the replacement release as an undocumented convenience.
 
 ## Known Python issues fixed in the replacement
 
-The replacement does not copy the Python CAPO API server LB gate or the Octavia behavior that treats list errors as success.
+The [load balancer policy](python-compatibility-policy.md#load-balancer-correction-and-shared-ownership) removes the CAPO API server LB gate and requires complete inventory.
 A complete inventory with no matching resources finishes normally.
 Endpoint, list, pagination, tag, and association failures retain the finalizer.
 
-The replacement also does not finalize after an unconfirmed application credential deletion.
-Resource cleanup must be verified first.
-Only a `204` or `404` response from deleting the recorded credential by its exact ID may authorize Secret deletion.
+The [credential cleanup policy](python-compatibility-policy.md#application-credential-cleanup) requires verified resource cleanup and a `204` or `404` response from deleting the recorded credential by its exact ID before Secret deletion.

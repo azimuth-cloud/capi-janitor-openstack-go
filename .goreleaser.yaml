@@ -12,7 +12,7 @@ before:
   hooks:
     - >-
       make build-release-bundle
-      IMG=ghcr.io/azimuth-cloud/capi-janitor-openstack-go:{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}
+      IMG=quay.io/azimuth/capi-janitor-openstack-go:{{ if .IsSnapshot }}snapshot{{ else }}{{ .Tag }}{{ end }}
       BUNDLE=.release/install.yaml
 
 builds:

@@ -172,6 +172,8 @@ Do not add credentials to the release bundle or commit them to the repository.
 
 Install a published chart version from Quay with Helm 3.8 or later.
 Replace `<version>` with the chart version, without the release tag's leading `v`.
+New chart builds use controller images from `quay.io/azimuth/capi-janitor-openstack-go`.
+Previously published releases keep their existing image references.
 
 ```sh
 helm upgrade \

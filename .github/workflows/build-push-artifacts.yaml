@@ -24,16 +24,16 @@ permissions: {}
 
 env:
   GOTOOLCHAIN: local
+  IMAGE_REPOSITORY: quay.io/azimuth/capi-janitor-openstack-go
 
 jobs:
   build_push_images:
     name: Build, scan and push images
     runs-on: ubuntu-latest
     outputs:
-      image: ghcr.io/${{ github.repository }}:${{ steps.semver.outputs.short-sha }}
+      image: ${{ env.IMAGE_REPOSITORY }}:${{ steps.semver.outputs.short-sha }}
     permissions:
       contents: read
-      packages: write # required for pushing container images
       id-token: write # required for the shared action's image signing
       security-events: write # required for publishing Grype SARIF results
     steps:
@@ -49,12 +49,12 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Login to GitHub Container Registry
+      - name: Login to Quay
         uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          registry: quay.io
+          username: ${{ secrets.QUAY_IO_USER }}
+          password: ${{ secrets.QUAY_IO_TOKEN }}
 
       - name: Get SemVer version for current commit
         id: semver
@@ -65,7 +65,7 @@ jobs:
         id: meta
         uses: docker/metadata-action@030e881283bb7a6894de51c315a6bfe6a94e05cf # v6.0.0
         with:
-          images: ghcr.io/${{ github.repository }}
+          images: ${{ env.IMAGE_REPOSITORY }}
           flavor: latest=false
           tags: |
             type=ref,event=branch
@@ -92,7 +92,7 @@ jobs:
       - name: Verify published manifest lists are multi-arch
         env:
           # Inspecting one tag is enough: all tags point at the same manifest.
-          TAG: ghcr.io/${{ github.repository }}:${{ steps.semver.outputs.short-sha }}
+          TAG: ${{ env.IMAGE_REPOSITORY }}:${{ steps.semver.outputs.short-sha }}
         run: |
           PLATFORMS=$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$TAG" \
             | jq -r '[.manifests[].platform | select(.os != "unknown" and .architecture != "unknown") | .os + "/" + .architecture] | unique | sort | join(",")')
@@ -114,7 +114,6 @@ jobs:
             runs-on: ubuntu-24.04-arm
     permissions:
       contents: read
-      packages: read
     steps:
       - name: Check out the repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -127,18 +126,15 @@ jobs:
         with:
           go-version-file: go.mod
 
-      - name: Login to GitHub Container Registry
-        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Pull and smoke test the published image
+      - name: Pull anonymously and smoke test the published image
         env:
           IMAGE: ${{ needs.build_push_images.outputs.image }}
           PLATFORM: linux/${{ matrix.arch }}
         run: |
+          # Verify that deployment works without registry credentials.
+          DOCKER_CONFIG=$(mktemp -d)
+          export DOCKER_CONFIG
+          trap 'rm -rf "$DOCKER_CONFIG"' EXIT
           docker pull --platform "$PLATFORM" "$IMAGE"
           docker run --pull=never --platform "$PLATFORM" --rm --read-only --user 65532:65532 "$IMAGE" --help
           docker run --pull=never --platform "$PLATFORM" --rm --read-only --user 65532:65532 --entrypoint /bin/manager "$IMAGE" --help

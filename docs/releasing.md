@@ -27,7 +27,7 @@ A tag maps to the artifacts as follows:
 | Artifact | Version for tag `v0.2.0` |
 |---|---|
 | GitHub Release | `v0.2.0` |
-| OCI image | `ghcr.io/azimuth-cloud/capi-janitor-openstack-go:v0.2.0` |
+| OCI image | `quay.io/azimuth/capi-janitor-openstack-go:v0.2.0` |
 | Helm chart | chart version `0.2.0`, app version `v0.2.0` |
 | Binary archives | `capi-janitor-openstack-go_v0.2.0_linux_<arch>.tar.gz` |
 | Kubernetes bundle | `install.yaml`, referencing the `v0.2.0` OCI image |
@@ -58,7 +58,8 @@ They are not expected to contain identical binaries.
 ## Helm chart distribution
 
 The chart is published to `oci://quay.io/azimuth/cluster-api-janitor-openstack-charts/cluster-api-janitor-openstack`.
-Controller images remain at `ghcr.io/azimuth-cloud/capi-janitor-openstack-go`.
+New controller images are published to `quay.io/azimuth/capi-janitor-openstack-go`.
+Existing GHCR image tags and published releases remain unchanged; this change applies to new publications.
 Charts are no longer published to GitHub Pages.
 
 The existing Artifact Hub registration is recorded in [`chart/artifacthub-repo.yaml`](../chart/artifacthub-repo.yaml).
@@ -67,13 +68,14 @@ No manual upload or Artifact Hub token is needed.
 
 ### Publication setup
 
-Configure `QUAY_IO_USER` and `QUAY_IO_TOKEN` as both Actions and Dependabot secrets, with write access to the Quay chart repository.
+Configure `QUAY_IO_USER` and `QUAY_IO_TOKEN` as both Actions and Dependabot secrets.
+Grant that account write access to both the `azimuth/capi-janitor-openstack-go` image repository and the `azimuth/cluster-api-janitor-openstack-charts` chart repository on Quay.
 Keep the existing `OS_CLOUDS` secret in both stores for cloud tests.
 The reusable publication workflow inherits the caller's secrets.
 The Helm publisher signs and verifies charts with Cosign, using `id-token: write` for keyless signing.
-Image publication uses `GITHUB_TOKEN` with `packages: write`.
+Image publication authenticates to Quay with the same credentials.
 
-The Quay chart repository and GHCR controller image must both be public so CI and deployments can pull them anonymously.
+Both Quay repositories must be public so CI and deployments can pull charts and images anonymously.
 Before running cloud integration tests or publishing a release, verify access without registry credentials.
 Use an already published chart version without the release tag's leading `v`, and confirm that its app version identifies the expected image:
 
@@ -83,7 +85,7 @@ helm show chart \
   --version <version>
 ```
 
-Also verify that `ghcr.io/azimuth-cloud/capi-janitor-openstack-go:<app-version>` can be pulled without credentials.
+Also verify that `quay.io/azimuth/capi-janitor-openstack-go:<app-version>` can be pulled without credentials.
 
 ## Image vulnerability checks
 

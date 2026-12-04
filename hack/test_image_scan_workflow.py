@@ -24,7 +24,10 @@ class ImageScanWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         directory = PROJECT_DIR / ".github" / "workflows"
-        cls.jobs = yaml.safe_load((directory / "build-push-artifacts.yaml").read_text())["jobs"]
+        workflow = yaml.safe_load((directory / "build-push-artifacts.yaml").read_text())
+        cls.jobs = workflow["jobs"]
+        cls.image_repository = workflow["env"]["IMAGE_REPOSITORY"]
+        cls.chart = yaml.safe_load((PROJECT_DIR / "chart" / "values.yaml").read_text())
         cls.caller = yaml.safe_load((directory / "test-pr.yaml").read_text())["jobs"]["publish_artifacts"]
 
     def setUp(self):
@@ -81,7 +84,7 @@ class ImageScanWorkflowTests(unittest.TestCase):
         reference = re.fullmatch(r"\$\{\{needs\.build_push_images\.outputs\.([\w-]+)\}\}", image)
         self.assertIsNotNone(reference)
         published_image = expression(self.build["outputs"][reference[1]])
-        self.assertRegex(published_image, r"^ghcr\.io/\$\{\{github\.repository\}\}:\$\{\{steps\.[\w-]+\.outputs\.short-sha\}\}$")
+        self.assertRegex(published_image, r"^\$\{\{env\.IMAGE_REPOSITORY\}\}:\$\{\{steps\.[\w-]+\.outputs\.short-sha\}\}$")
         runners = {entry["arch"]: entry["runs-on"] for entry in self.smoke["strategy"]["matrix"]["include"]}
         self.assertEqual(set(runners), {"amd64", "arm64"})
         self.assertIn("arm", runners["arm64"])
@@ -89,6 +92,10 @@ class ImageScanWorkflowTests(unittest.TestCase):
         self.assertEqual(expression(self.smoke["runs-on"]), "${{matrix.runs-on}}")
         scripts = "\n".join(step.get("run", "") for step in self.smoke["steps"])
         self.assertNotRegex(scripts, r"\b(?:make\s+docker-build\w*|docker\s+(?:build|buildx\s+build))\b")
+        self.assertFalse(any(step.get("uses", "").startswith("docker/login-action@") for step in self.smoke["steps"]))
+        self.assertIn("DOCKER_CONFIG=$(mktemp -d)", self.smoke_step["run"])
+        self.assertIn("export DOCKER_CONFIG", self.smoke_step["run"])
+        self.assertLess(self.smoke_step["run"].index("DOCKER_CONFIG=$(mktemp -d)"), self.smoke_step["run"].index("docker pull"))
         self.assert_default_success(self.smoke_step)
 
     def test_pulled_image_runs_both_entrypoints_under_runtime_restrictions(self):
@@ -111,7 +118,11 @@ class ImageScanWorkflowTests(unittest.TestCase):
 
     def test_existing_image_tags_and_architecture_sboms_are_preserved(self):
         metadata = self.only([step for step in self.build["steps"] if step.get("uses", "").startswith("docker/metadata-action@")])
-        self.assertEqual(expression(metadata["with"]["images"]), "ghcr.io/${{github.repository}}")
+        self.assertEqual(self.image_repository, "quay.io/azimuth/capi-janitor-openstack-go")
+        self.assertEqual(self.chart["image"]["repository"], self.image_repository)
+        self.assertEqual(expression(metadata["with"]["images"]), "${{env.IMAGE_REPOSITORY}}")
+        verifier = self.only([step for step in self.build["steps"] if "imagetools inspect" in step.get("run", "")])
+        self.assertEqual(expression(verifier["env"]["TAG"]), expression(self.build["outputs"]["image"]))
         self.assertEqual(expression(self.shared["with"]["tags"]), "${{steps." + metadata["id"] + ".outputs.tags}}")
         tags = expression(metadata["with"]["tags"])
         for tag in ("type=ref,event=branch", "type=ref,event=tag"):
@@ -124,8 +135,14 @@ class ImageScanWorkflowTests(unittest.TestCase):
         self.assertIn("${{matrix.arch}}", expression(artifact["with"]["name"]))
         self.assertTrue(artifact["with"]["path"].endswith(".cdx.json"))
 
-    def test_caller_grants_shared_signing_and_sarif_permissions(self):
-        for permission in ("id-token", "security-events", "packages"):
+    def test_quay_authentication_and_shared_permissions(self):
+        login = self.only([step for step in self.build["steps"] if step.get("uses", "").startswith("docker/login-action@")])
+        self.assertEqual(login["with"]["registry"], self.image_repository.split("/", 1)[0])
+        self.assertEqual(expression(login["with"]["username"]), "${{secrets.QUAY_IO_USER}}")
+        self.assertEqual(expression(login["with"]["password"]), "${{secrets.QUAY_IO_TOKEN}}")
+        for job in (self.build, self.smoke, self.caller):
+            self.assertNotIn("packages", job["permissions"])
+        for permission in ("id-token", "security-events"):
             with self.subTest(permission=permission):
                 self.assertEqual(self.build["permissions"].get(permission), "write")
                 self.assertEqual(self.caller["permissions"].get(permission), "write")

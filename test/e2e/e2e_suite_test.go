@@ -35,7 +35,7 @@ import (
 
 var (
 	// managerImage is the manager image to be built and loaded for testing.
-	managerImage = "ghcr.io/azimuth-cloud/capi-janitor-openstack-go:latest"
+	managerImage = "quay.io/azimuth/capi-janitor-openstack-go:latest"
 	// shouldCleanupCertManager tracks whether CertManager was installed by this suite.
 	shouldCleanupCertManager = false
 )

@@ -28,6 +28,10 @@ CLUSTER_LABEL = "cluster.x-k8s.io/cluster-name"
 OSC = "openstackclusters.infrastructure.cluster.x-k8s.io"
 SECRET_NAME = "cloud"
 CLOUD_NAME = "janitor-test"
+GO_IMAGE_PREFIXES = (
+    "quay.io/azimuth/capi-janitor-openstack-go:",
+    "ghcr.io/azimuth-cloud/capi-janitor-openstack-go:",
+)
 
 
 def credential_cloud(connection, credential):
@@ -190,7 +194,7 @@ class Janitor:
         deployments = self._kubectl("get", "deployments", "-n", "capi-janitor-system", "-o", "json")
         for deployment in deployments["items"]:
             images = [container["image"] for container in deployment["spec"]["template"]["spec"]["containers"]]
-            if any(image.startswith("ghcr.io/azimuth-cloud/capi-janitor-openstack-go:") for image in images):
+            if any(image.startswith(GO_IMAGE_PREFIXES) for image in images):
                 if deployment.get("status", {}).get("availableReplicas", 0) > 0:
                     logger.info(f"Testing Go Janitor deployment {deployment['metadata']['name']} with images {images}")
                     return

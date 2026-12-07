@@ -64,8 +64,8 @@ jobs:
     secrets: inherit
     permissions:
       contents: write
-      id-token: write # Required for chart signing
-      packages: write
+      id-token: write # Required for image and chart signing
+      security-events: write # Required by the image workflow's Grype SARIF upload
 
   run_azimuth_tests:
     needs: [publish_artifacts]

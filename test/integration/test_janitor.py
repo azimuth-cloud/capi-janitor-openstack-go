@@ -41,6 +41,54 @@ class JanitorTests(unittest.TestCase):
         self.janitor._get = Mock(side_effect=observations)
         self.janitor._check_credential_and_secret = Mock()
 
+    def prepare_controller(self, image, available_replicas=1):
+        deployment = {
+            "metadata": {"name": "go-janitor"},
+            "spec": {"template": {"spec": {"containers": [{"image": image}]}}},
+        }
+        if available_replicas is not None:
+            deployment["status"] = {"availableReplicas": available_replicas}
+        self.janitor._kubectl = Mock(return_value={"items": [deployment]})
+
+    def test_controller_check_accepts_available_go_images_in_both_registries(self):
+        for image in (
+            "quay.io/azimuth/capi-janitor-openstack-go:v0.1.0-rc.2",
+            "ghcr.io/azimuth-cloud/capi-janitor-openstack-go:v0.1.0-rc.1",
+        ):
+            with self.subTest(image=image):
+                self.prepare_controller(image)
+                self.janitor._check_controller()
+                self.janitor._kubectl.assert_called_once_with(
+                    "get", "deployments", "-n", "capi-janitor-system", "-o", "json",
+                )
+
+    def test_controller_check_rejects_unrelated_repositories_and_untagged_images(self):
+        for image in (
+            "quay.io/azimuth/capi-janitor-openstack-go-other:v0.1.0",
+            "quay.io/other/capi-janitor-openstack-go:v0.1.0",
+            "quay.io/azimuth/cluster-api-janitor-openstack:v0.1.0",
+            "quay.io/azimuth/capi-janitor-openstack-go",
+            "ghcr.io/azimuth-cloud/capi-janitor-openstack-go-other:v0.1.0",
+        ):
+            with self.subTest(image=image):
+                self.prepare_controller(image)
+                with self.assertRaisesRegex(AssertionError, "No available Go Janitor deployment"):
+                    self.janitor._check_controller()
+
+    def test_controller_check_requires_the_go_deployment_to_be_available(self):
+        for available_replicas in (0, None):
+            with self.subTest(available_replicas=available_replicas):
+                self.prepare_controller(
+                    "quay.io/azimuth/capi-janitor-openstack-go:v0.1.0-rc.2", available_replicas,
+                )
+                self.janitor._kubectl.return_value["items"].append({
+                    "metadata": {"name": "another-controller"},
+                    "spec": {"template": {"spec": {"containers": [{"image": "example.org/other:v1"}]}}},
+                    "status": {"availableReplicas": 1},
+                })
+                with self.assertRaisesRegex(AssertionError, "No available Go Janitor deployment"):
+                    self.janitor._check_controller()
+
     def test_preservation_does_not_pass_before_controller_finishes(self):
         protected = ResourceRef("volume", "kept", Mock(return_value=object()))
         self.prepare_delete([self.cluster, self.cluster])

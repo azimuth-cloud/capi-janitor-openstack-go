@@ -3,13 +3,13 @@
 ## Purpose
 
 The Janitor makes destructive API calls, so the rule for selecting a resource is part of its public behavior.
-This document records the ownership rules used by the Python controller and fixes them as the boundary for the replacement release.
+This document records the Python controller's ownership rules as the boundary for the replacement release.
 
 The Go rewrite must not broaden these selectors.
 A stronger ownership model may be proposed after the rewrite is stable, but it needs separate compatibility and rollout work.
 
 The Python baseline is release `0.15.0` at [`capi_janitor/openstack/operator.py`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/blob/f14d86013d78ac3a4b07f5a2669a8f49590e13ca/capi_janitor/openstack/operator.py).
-The [Python compatibility policy](python-compatibility-policy.md) records the baseline and decisions that are not ownership selectors.
+The [Python compatibility policy](python-compatibility-policy.md) defines identity resolution and the broader replacement decisions.
 
 ## Outer boundary
 
@@ -89,7 +89,7 @@ Floating IP for Kubernetes external service default/web for cluster demo
 ```
 
 The Python selector allows text between the fixed start and end.
-The Go selector should preserve that behavior and should not replace it with a general substring search.
+The Go selector should preserve both checks; a substring match is insufficient.
 
 ### Service load balancer
 
@@ -113,7 +113,8 @@ A CAPO API server load balancer is not selected merely because CAPO status conta
 
 After the name matches, tags act only as a deletion veto.
 They do not discover an LB whose name failed the selector.
-A target tag must have the complete OCCM form `kube_service_<cluster>_<namespace>_<service>` with non-empty namespace and Service components; a reserved tag that cannot be classified is protective.
+A target tag must use the complete OCCM form `kube_service_<cluster>_<namespace>_<service>` with non-empty namespace and Service components.
+A reserved tag that cannot be classified protects the LB.
 These reserved tags are OCCM's official ownership evidence for shared load balancers.
 Pool members, member names, and member ports are not ownership evidence.
 
@@ -160,7 +161,7 @@ complete LB and tag inventory
 If a protected LB lacks its VIP port ID, a FIP association cannot be extracted, or either inventory is incomplete, the controller makes no mutation.
 A successfully parsed JSON null or empty-string FIP `port_id` means that the FIP is unbound; it is not an extraction failure.
 A missing field or type mismatch is unknown and blocks.
-The cleanup domain facts therefore carry LB tags, LB VIP port ID, and a tri-state FIP association: unknown, unbound, or bound to an exact port ID.
+The cleanup domain therefore records LB tags, the LB VIP port ID, and one of three FIP association states: unknown, unbound, or bound to an exact port ID.
 
 The [Octavia error policy](python-compatibility-policy.md#octavia-capability-and-error-handling) requires a usable endpoint and complete inventory before this preflight can succeed.
 
@@ -186,7 +187,8 @@ Group for Service LoadBalancer in cluster demo
 Security Group for Service LoadBalancer for cluster demo
 ```
 
-As with floating IPs, the Python selector checks a fixed start and end. The Go rewrite should keep those checks exactly.
+As with floating IPs, the Python selector checks a fixed start and end.
+The Go rewrite should keep those exact checks.
 
 ### Snapshot
 
@@ -233,11 +235,11 @@ That behavior is kept for parity and should be documented for users.
 
 ### Application credential
 
-The candidate is not found by name or by listing all user credentials.
 The Go controller uses the exact `application_credential_id` from the selected `clouds.yaml` entry.
+It does not find candidates by name or list all user credentials.
 
 The Python code reads the hard-coded `openstack` entry at this point, even if a different cloud was selected earlier.
-Using the selected entry is an intentional correctness fix, not a wider ownership rule.
+Using the selected entry fixes this error without broadening ownership.
 
 Positive conditions:
 
@@ -259,7 +261,7 @@ For FIP and LB cleanup, the cross-service preflight above must complete before t
 
 Selection should be implemented as pure functions over small domain types.
 Deletion code should receive already-authorized IDs.
-This keeps API transport details separate from ownership decisions and makes negative fixture tests easy to review.
+This separates API transport from ownership decisions and makes negative fixtures easier to review.
 
 Delete requests are idempotent.
 A resource that was selected in an earlier reconcile and is now absent can be treated as complete.

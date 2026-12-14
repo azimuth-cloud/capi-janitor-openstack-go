@@ -3,7 +3,7 @@
 ## Why this document exists
 
 `cluster-api-janitor-openstack` is being rewritten in Go in a separate repository.
-This document defines the behavior the rewrite preserves and the implementation boundaries it changes.
+This document defines the behavior the rewrite preserves and the responsibilities of each implementation layer.
 
 The first goal is a safe replacement for the existing Python controller, not a broader OpenStack cleanup controller.
 Additional cleanup responsibilities require separate design proposals after the replacement has been released and validated in a representative environment.
@@ -16,16 +16,16 @@ The [regression ledger](python-regression-ledger.md) connects known defects to t
 
 > [!IMPORTANT]
 > The repository already contains an initial Go implementation.
-> These documents define the **target behavior and design boundaries** used to review that implementation and future changes.
-> They do not imply that every requirement is currently unimplemented.
+> These documents define the **target behavior and design boundaries** for reviewing that implementation and future changes.
+> They are requirements, not an implementation status report.
 >
-> Implementation progress should be tracked separately from these design documents.
+> Track implementation progress in the [work list](../../ROADMAP.md#replacement-release-work).
 
 ## Controller framework
 
-The project will retain the existing Kubebuilder v4 scaffold and use controller-runtime as the controller framework.
+Retain the existing Kubebuilder v4 scaffold and use controller-runtime as the controller framework.
 
-Direct use of lower level client-go should be limited to cases where the required functionality is not reasonably available through controller-runtime.
+Use client-go directly only when controller-runtime does not reasonably provide the required functionality.
 
 Evaluating or migrating to another controller framework is outside the scope of the replacement release.
 
@@ -122,7 +122,8 @@ The OpenStack resource services handle:
 - classifying OpenStack errors
 - propagating the reconcile context
 
-The services provide facts. They do not decide whether a resource belongs to a cluster.
+The services provide facts.
+They do not decide whether a resource belongs to a cluster.
 
 ## Controller conventions
 
@@ -182,8 +183,7 @@ The replacement OpenStack client keeps the Python identity surface:
 - the optional CA certificate stored in the Secret
 - a request timeout of 60 seconds, matching the Python controller
 
-Gophercloud may support more configurations, but the Janitor should validate
-the replacement scope rather than enabling new behavior accidentally.
+Validate the replacement scope even when Gophercloud supports additional configurations.
 Other identity sources and authentication methods require separate compatibility work.
 
 > [!IMPORTANT]
@@ -205,7 +205,8 @@ After the preflight, the successful dependency order is:
 7. direct credential Secret when that policy and confirmed credential outcome permit it
 8. Janitor finalizer
 
-The Go controller may spread this work across several reconciliations. An accepted OpenStack delete request is not proof that the resource is gone.
+The Go controller may spread this work across several reconciliations.
+An accepted OpenStack delete request is not proof that the resource is gone.
 Before moving past a dependency or removing the finalizer, the controller must observe the required resource as absent.
 
 > The important dependency pairs are floating IP before load balancer, load balancer before its service security group, and snapshot before volume.
@@ -214,6 +215,8 @@ Independent errors may be collected when that is safe, but an incomplete invento
 The load balancer preflight uses complete OCCM reserved ownership tags and associations between VIP ports and floating IPs.
 
 ## Credential cleanup
+
+Follow the [credential cleanup policy](python-compatibility-policy.md#application-credential-cleanup) for shared Secret checks, checkpoint bindings, and exact response handling.
 
 Application credential deletion is the last OpenStack operation because it removes the controller's ability to inspect the project.
 Any earlier cleanup or inventory failure retains the credential, Secret, and finalizer so the controller can retry.
@@ -231,17 +234,15 @@ Missing or invalid credentials before `credentialDeleteStarted` must block final
 The Python implementation can remove the finalizer when the Secret is missing, but carrying that behavior forward could leak resources.
 This changes unsafe failure handling without adding a cleanup responsibility.
 
-The [compatibility policy](python-compatibility-policy.md#application-credential-cleanup) defines the checkpoint binding and exact response handling.
-
 ## Dependencies
 
-Kubernetes, controller-runtime, CAPI, CAPO, Gophercloud, and the Go version should be selected as one tested dependency train.
+Select and test Kubernetes, controller-runtime, CAPI, CAPO, Gophercloud, and the Go version together.
 The first replacement release validates one stable CAPO `v0.14.x` fixture with `OpenStackCluster` `v1beta1` and a direct Secret.
 The tested versions are release evidence, not a permanent compatibility boundary.
 
-Dependencies should not be upgraded independently unless the combination is
-covered by the controller and OpenStack test suites. Imports from CAPI and CAPO
-must use public packages. Internal packages are not an integration contract.
+Do not upgrade dependencies independently unless the controller and OpenStack test suites cover the resulting combination.
+Import only public CAPI and CAPO packages.
+Internal packages are not an integration contract.
 
 ## Testing
 
@@ -251,7 +252,7 @@ Pure unit tests cover policy, ownership filters, cases that must not match, orde
 
 Gophercloud service tests use HTTP fixtures to cover authentication, endpoint selection, pagination, delete options, response classification, and context cancellation.
 
-Controller tests use envtest with the required CAPI and CAPO CRDs. 
+Controller tests use envtest with the required CAPI and CAPO CRDs.
 They cover finalizers, pause, Secret changes, retries, conflicts, and restarts between cleanup phases.
 
 A full workflow test on real OpenStack is required before release.
@@ -261,7 +262,8 @@ Test count and statement coverage are useful signals, but neither is a substitut
 
 ## Review expectations
 
-Pull requests should be small enough for a reviewer to follow the deletion decision. A change that can affect cleanup should explain:
+Pull requests should be small enough for a reviewer to follow the deletion decision.
+A change that can affect cleanup should explain:
 
 - which Python behavior it preserves or intentionally changes
 - which resource types it can affect
@@ -276,7 +278,8 @@ It should not be guessed in code.
 ## Acceptance criteria for the replacement release
 
 For the first Python replacement release, use the [current work list](../../ROADMAP.md#replacement-release-work) and the [Azimuth validation steps](../integration-testing.md).
-The criteria below describe the expected behavior. They do not require the same scenario to be repeated in unit tests, envtest, Kind, and real OpenStack.
+The criteria below describe the expected behavior.
+They do not require the same scenario to be repeated in unit tests, envtest, Kind, and real OpenStack.
 
 - the compatibility policy and design documents match the shipped behavior
 - every ownership rule has positive and negative tests

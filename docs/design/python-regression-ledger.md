@@ -3,10 +3,11 @@
 ## Purpose
 
 The Python controller's issue and pull request history is part of the replacement contract.
-This ledger records each relevant failure and the evidence required from the Go controller.
+This ledger links each relevant failure to the evidence required from the Go controller.
 
 The compatibility baseline is Python `0.15.0` at [`f14d860`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca).
-Use the [compatibility policy](python-compatibility-policy.md) for decisions, the [resource ownership matrix](resource-ownership-matrix.md) for selectors, and the [cleanup behavior matrix](cleanup-behaviour-matrix.md) for observable outcomes and tests.
+The [compatibility policy](python-compatibility-policy.md) defines replacement decisions.
+The [resource ownership matrix](resource-ownership-matrix.md) defines selectors, and the [cleanup behavior matrix](cleanup-behaviour-matrix.md) records observable outcomes and tests.
 
 ## Historical regressions
 
@@ -25,12 +26,12 @@ Use the [compatibility policy](python-compatibility-policy.md) for decisions, th
 | [PR #167](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/167) | DevStack's `block-storage` catalog name is not recognized | `volumev3` and `block-storage` endpoint tests |
 | [PR #176](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/176) | A Cinder volume marked to be kept is deleted | An exact lowercase `keep=true` test and similar values that must not match |
 | [PR #186](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/186), [PR #187](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/187) | A handler fails to persist the finalizer | Envtest that creates an object and observes its finalizer, plus a conflict retry test |
-| [PR #218](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/218), [PR #261](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/261) | The CAPO status workaround leaks workload load balancers, while an Octavia error can be mistaken for an empty inventory | Complete the inventory regardless of CAPO API server load balancer status. A complete inventory with no matches finishes normally. Endpoint, list, pagination, tag, and association errors block cleanup. Tags for Services in the target cluster allow deletion. Foreign or malformed reserved tags preserve the LB and VIP FIP. A successfully read complete tag result with no reserved tags uses the legacy selector |
+| [PR #218](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/218), [PR #261](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/261) | The CAPO status workaround leaks workload load balancers, while an Octavia error can be mistaken for an empty inventory | Apply the [LB ownership rules](resource-ownership-matrix.md#service-load-balancer) independently of CAPO API server LB status. Complete inventory with no matches succeeds; endpoint, list, pagination, tag, and association errors block cleanup. Target-cluster tags allow deletion; foreign or malformed reserved tags preserve the LB and VIP FIP. A complete tag result with no reserved tags uses the legacy selector |
 | [PR #234](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/234) | Slow OpenStack APIs exceed the client timeout | Gophercloud client timeout fixed at 60 seconds with context cancellation coverage |
 
 ## Defects found during the replacement audit
 
-These failures do not have a single upstream pull request, but they require the same release evidence:
+These failures have no single upstream pull request and require the same release evidence:
 
 | Python failure | Replacement rule | Required Go evidence |
 | --- | --- | --- |
@@ -46,4 +47,5 @@ These failures do not have a single upstream pull request, but they require the 
 ## Release use
 
 Before the replacement release, map each row to a named Go test or a tracked issue.
-Required replacement behavior must be implemented and verified before release, and aggregate coverage cannot replace this mapping.
+Required replacement behavior must be implemented and verified before release.
+Aggregate coverage cannot replace this mapping.

@@ -2,8 +2,8 @@
 
 The first release replaces the Python Janitor's existing cleanup scope.
 The `Integration tests` workflow deploys the candidate Go chart into the existing Azimuth CI environment and runs its normal Kubernetes cluster tests.
-The suite template in `test/integration/janitor_suite.robot` includes the upstream suite and adds one Janitor acceptance test.
-The Python files use Azimuth's existing Robot Framework environment and remain as regression tests after replacement.
+The suite in `test/integration/janitor_suite.robot` extends the upstream Kubernetes suite with one Janitor acceptance test.
+The Python helpers use Azimuth's Robot Framework environment and remain as regression tests after replacement.
 They are not included in the Go controller's runtime image.
 
 ## What the additional test checks
@@ -12,7 +12,8 @@ The test creates a unique namespace, a disposable application credential, and Op
 It creates ownerless `OpenStackCluster` objects so CAPO does not provision or delete their infrastructure.
 There are no workload Services or PVCs managing these fixtures, so OCCM and CSI cannot remove them during the test.
 
-The same fixtures are used in three deletion rounds. Each round creates a new `OpenStackCluster` with the shared cleanup name in its cluster label.
+The same fixtures are used in three deletion rounds.
+Each round creates a new `OpenStackCluster` with the shared cleanup name in its cluster label.
 
 | Round | Expected result |
 | --- | --- |
@@ -22,11 +23,12 @@ The same fixtures are used in three deletion rounds. Each round creates a new `O
 
 The `OpenStackCluster` objects have no API server load balancer configuration or status.
 This checks that Janitor can remove workload load balancers without that CAPO status gate.
-Each object starts paused with the Python finalizer `janitor.capi.stackhpc.com` already present, then deletion is requested and cleanup is unpaused.
-This checks compatibility with the existing finalizer.
+Each object starts paused with the Python finalizer `janitor.capi.stackhpc.com` already present.
+The test requests deletion, unpauses cleanup, and verifies Janitor can finish with that finalizer.
 
 The test waits for Janitor to finish, then immediately reads each recorded resource ID before fixture teardown starts.
-Only an exact resource `404` means it is absent. Authentication failures and other API errors fail the test.
+Only an exact resource `404` means it is absent.
+Authentication failures and other API errors fail the test.
 Credential existence is checked with the independent CI credential, which remains valid after the test credential is deleted.
 The fixture cleanup code removes resources left by failed tests and resources that Janitor must preserve.
 It only uses IDs created by this test and reports cleanup failures.
@@ -69,7 +71,8 @@ ansible-playbook azimuth_cloud.azimuth_ops.generate_tests -e @extra-vars.yml \
 ./bin/run-tests --include janitor
 ```
 
-This creates and deletes real cloud resources. Use the isolated CI environment.
+This creates and deletes real cloud resources.
+Use the isolated CI environment.
 If the runner is forcibly stopped before teardown finishes, use the fixture IDs in the Robot log to remove remaining test resources.
 Do not use name prefixes to sweep the project.
 
@@ -84,7 +87,8 @@ pip install -r test/integration/requirements.txt
 python -m unittest discover -s test/integration -v
 ```
 
-These checks validate the test assertions and cleanup guards. They are not evidence that a deployed controller passed the cloud scenarios.
+These checks validate the test assertions and cleanup guards.
+They are not evidence that a deployed controller passed the cloud scenarios.
 The live workflow must pass for the candidate commit before release.
 Checkpoint failures, restart recovery, and API conflicts remain covered by the existing Go unit tests and envtest instead of being repeated here.
 

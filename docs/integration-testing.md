@@ -1,10 +1,9 @@
-# Azimuth integration tests
+# OpenStack integration tests
 
-The first release replaces the Python Janitor's existing cleanup scope.
-The `Integration tests` workflow deploys the candidate Go chart into the existing Azimuth CI environment and runs its normal Kubernetes cluster tests.
-The suite template in `test/integration/janitor_suite.robot` includes the upstream suite and adds one Janitor acceptance test.
-The Python files use Azimuth's existing Robot Framework environment and remain as regression tests after replacement.
-They are not included in the Go controller's runtime image.
+The [Integration tests workflow](../.github/workflows/test-pr.yaml) deploys a candidate Go chart into an Azimuth test environment and runs its normal Kubernetes cluster tests plus a Janitor acceptance test.
+The [suite template](../test/integration/janitor_suite.robot) extends Azimuth's Robot Framework tests.
+Its Python helpers run outside the Go controller image.
+See the [development guide](development.md) for unit tests and isolated API-server tests that do not need OpenStack.
 
 ## What the additional test checks
 
@@ -12,7 +11,7 @@ The test creates a unique namespace, a disposable application credential, and Op
 It creates ownerless `OpenStackCluster` objects so CAPO does not provision or delete their infrastructure.
 There are no workload Services or PVCs managing these fixtures, so OCCM and CSI cannot remove them during the test.
 
-The same fixtures are used in three deletion rounds. Each round creates a new `OpenStackCluster` with the shared cleanup name in its cluster label.
+Three deletion rounds use the same fixtures, each with a new `OpenStackCluster` carrying the shared cleanup name in its cluster label.
 
 | Round | Expected result |
 | --- | --- |
@@ -20,26 +19,23 @@ The same fixtures are used in three deletion rounds. Each round creates a new `O
 | Malformed reserved LB tag, volume policy `keep`, credential policy `Delete` | Keep the protected resources and credential. Only the exact lowercase `delete` value opts into credential deletion |
 | Same cluster LB tags and a second tagless LB, volume policy `delete`, credential policy `delete` | Delete both LBs and their listeners, pools, and VIP FIPs. Delete the owned snapshot and volume, retain the volume marked `keep=true`, then delete the test credential and Secret |
 
-The `OpenStackCluster` objects have no API server load balancer configuration or status.
-This checks that Janitor can remove workload load balancers without that CAPO status gate.
-Each object starts paused with the Python finalizer `janitor.capi.stackhpc.com` already present, then deletion is requested and cleanup is unpaused.
-This checks compatibility with the existing finalizer.
+The `OpenStackCluster` objects omit API server load balancer fields to test cleanup without that CAPO status gate.
+Each object starts paused with the existing finalizer `janitor.capi.stackhpc.com` already present, then deletion is requested and cleanup is unpaused.
 
 The test waits for Janitor to finish, then immediately reads each recorded resource ID before fixture teardown starts.
-Only an exact resource `404` means it is absent. Authentication failures and other API errors fail the test.
+Only an exact resource `404` means it is absent.
+Authentication failures and other API errors fail the test.
 Credential existence is checked with the independent CI credential, which remains valid after the test credential is deleted.
-The fixture cleanup code removes resources left by failed tests and resources that Janitor must preserve.
-It only uses IDs created by this test and reports cleanup failures.
+Fixture teardown removes remaining resources by their recorded test IDs and reports cleanup failures.
 
 ## Running in CI
 
 The workflow runs on `pull_request` so it uses the workflow changes in that PR.
-PRs can target `main` or another development branch, including a branch under review.
-Related source, packaging, workflow, or integration test changes trigger the cloud run.
-Artifact publication and cloud tests run only for PRs from the same repository, including Dependabot PRs.
-Fork PRs still run the ordinary CI checks, including the offline Python tests.
+The workflow's path filter selects changes that need artifact publication and cloud tests.
+These run only for same-repository PRs, including Dependabot PRs.
+Fork PRs skip publication and cloud tests.
 The Azimuth deployment pulls the published chart and controller image anonymously.
-Complete the [Actions and Dependabot secret setup](releasing.md#publication-setup) before the first cloud run.
+Complete the [Actions and Dependabot secret setup](releasing.md#publication-setup) before running the suite.
 
 Changing a PR's base alone does not trigger this workflow.
 Push a new commit or reopen the PR to start a fresh run against the new base.
@@ -53,9 +49,7 @@ Allow quota for two LBs with listeners and pools, two floating IPs, two 1 GiB vo
 Octavia may also consume provider resources such as Amphora instances.
 If more than one external network is visible, set the repository variable `JANITOR_TEST_EXTERNAL_NETWORK_ID` to the test network ID.
 
-The Janitor source is checked out under `janitor-source` because the Azimuth setup action uses the workspace root.
-The keywords call Azimuth's `bin/kube-connect` to reach the management cluster and stop that proxy during teardown.
-They do not use the developer's default kubeconfig.
+The helpers use Azimuth's `bin/kube-connect` to reach the management cluster and stop the proxy during teardown.
 Results appear in the existing Robot report and debug bundle artifacts.
 
 To rerun only the Janitor case in an already provisioned, dedicated Azimuth CI environment, run from its azimuth-config checkout:
@@ -69,11 +63,11 @@ ansible-playbook azimuth_cloud.azimuth_ops.generate_tests -e @extra-vars.yml \
 ./bin/run-tests --include janitor
 ```
 
-This creates and deletes real cloud resources. Use the isolated CI environment.
+Run this only in the isolated CI environment; it creates and deletes real cloud resources.
 If the runner is forcibly stopped before teardown finishes, use the fixture IDs in the Robot log to remove remaining test resources.
 Do not use name prefixes to sweep the project.
 
-## Offline checks and remaining validation
+## Offline checks
 
 The helper checks run without OpenStack or Kubernetes access:
 
@@ -82,13 +76,15 @@ python3 -m venv .venv
 source .venv/bin/activate
 pip install -r test/integration/requirements.txt
 python -m unittest discover -s test/integration -v
+python -m unittest discover -s hack -p 'test_*workflow.py' -v
 ```
 
-These checks validate the test assertions and cleanup guards. They are not evidence that a deployed controller passed the cloud scenarios.
-The live workflow must pass for the candidate commit before release.
-Checkpoint failures, restart recovery, and API conflicts remain covered by the existing Go unit tests and envtest instead of being repeated here.
+These checks cover fixture handling, assertions, cleanup guards and workflow configuration without cloud access.
+Go unit tests and envtest cover checkpoint failures, restart recovery and API conflicts.
 
-The pre-existing finalizer case does not perform a Python to Go Helm upgrade.
-In the representative migration check, create a cluster under Python, stop Python, deploy the candidate Go chart, and delete that cluster.
-Confirm that its existing finalizer is released after cleanup and that the expected resources are absent.
-Record that result alongside the live workflow run before declaring the replacement validated.
+## Validation evidence
+
+For each live validation, record the source commit, image and chart versions, CAPI and CAPO versions, workload Kubernetes version, cloud capabilities and results.
+
+The inherited-finalizer fixture does not perform a Python-to-Go Helm upgrade; test the [handover](migration.md) separately and record both results.
+Verify resource absence before teardown or fallback cleanup.

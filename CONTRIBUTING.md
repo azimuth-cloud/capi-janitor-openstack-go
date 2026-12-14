@@ -1,28 +1,39 @@
 # Contributing
 
-We welcome contributions and suggestions for improvements to this code base.
-Please check for relevant issues and PRs before opening a new one of your own.
+Contributions, bug reports and feedback are welcome.
+Check the [open issues](https://github.com/azimuth-cloud/capi-janitor-openstack-go/issues) and pull requests before starting related work.
 
 ## Making a contribution
 
-Fork PRs run the ordinary CI checks. Artifact publication and cloud integration tests are skipped because fork workflows cannot access the required credentials.
+Open a pull request against `main`.
+Describe the problem, the change and how you checked it.
+For runtime or cleanup issues, include the relevant Janitor, CAPI and CAPO versions, logs and affected resource types.
+Remove credentials and other sensitive values from reports and test fixtures.
 
-To run the full integration suite, open your PR against a feature branch in the organisation's repository. A maintainer will review the changes and merge them into that branch. A second PR from the internal branch to the default branch will run the integration tests.
+See the [development guide](docs/development.md) for build and test commands.
+Run checks appropriate to the change; documentation-only changes do not require a live OpenStack deployment.
 
-Dependabot PRs use the `OS_CLOUDS` Dependabot secret and run the same integration tests as other internal PRs when relevant files change.
+For changes to cleanup behaviour:
 
-### Helm template snapshots
+- Explain which fields prove ownership and which resources must be preserved.
+- Add matching and non-matching fixtures for changed selectors.
+- Check partial failure, retry and restart behaviour where the change affects deletion or checkpoints.
+- Follow the [compatibility policy](docs/design/python-compatibility-policy.md) and [resource ownership rules](docs/design/resource-ownership-matrix.md).
 
-The CI in this repository uses the Helm
-[unittest](https://github.com/helm-unittest/helm-unittest) plugin's
-snapshotting functionality to check PRs for changes to the templated manifests.
-Therefore, if your PR makes changes to the manifest templates or values, you
-will need to update the saved snapshots to allow your changes to pass the
-automated tests. The easiest way to do this is to run the `helm unittest` command
-inside a docker container from the repo root.
+## Cloud integration tests
 
+Fork PRs run ordinary CI without artifact publication or cloud credentials.
+For cloud tests on a fork PR, a maintainer can copy the reviewed changes to a branch in this repository and open a PR.
+The [integration suite](docs/integration-testing.md) uses the configured publication and cloud credentials to create and delete resources in a dedicated test environment.
+
+## Helm template snapshots
+
+CI uses [helm-unittest](https://github.com/helm-unittest/helm-unittest) snapshots to detect changes to rendered manifests.
+After changing chart templates or values, update the affected snapshots from the repository root:
+
+```sh
+docker run -i --rm -v "$(pwd):/apps" helmunittest/helm-unittest chart -u
 ```
-docker run -i --rm -v $(pwd):/apps helmunittest/helm-unittest chart -u
-```
 
-where the `-u` option is used to update the existing snapshots.
+The `-u` option updates snapshots.
+Review the diff and include the updated snapshots in the PR.

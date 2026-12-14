@@ -1,37 +1,30 @@
-# Python compatibility policy
+# Cleanup and compatibility contract
 
 ## Baseline and purpose
 
-The replacement contract is based on Python controller release `0.15.0` at commit [`f14d860`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca).
-The released code is the observed runtime baseline, while its README and change history record intended behavior and known corrections.
-When those sources disagree, this document records the replacement decision explicitly.
+The compatibility baseline is Python controller release `0.15.0` at commit [`f14d860`](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/tree/f14d86013d78ac3a4b07f5a2669a8f49590e13ca).
+Go retains its finalizer and resource ownership conventions, with the corrections described below.
 
-The first goal is a safe replacement for that controller, not a broader cleanup service.
-The Janitor remains a generic CAPO and OpenStack component: one deployment is an integration target, not a permanent product-specific compatibility boundary.
-Legacy finalizers, annotations, and selectors remain only where replacement compatibility requires them.
-
-The first replacement release supports:
+Current support is limited to:
 
 - CAPO `OpenStackCluster` `v1beta1` objects
+- CAPI `Cluster` `v1beta1` objects for owner lifecycle and pause watches
 - one same-namespace Secret referenced directly by `spec.identityRef`
 - an explicit `v3applicationcredential` entry in the selected `clouds.yaml` cloud
 - the OpenStack resource types and exact selectors used by the Python controller
 
-All other identity sources, authentication types, API versions, and cleanup targets are outside this release.
-Unsupported input must fail before any OpenStack discovery or deletion request.
-Future support is a separate compatibility decision and is not constrained by a particular deployment.
+Unsupported input is rejected before any OpenStack discovery or deletion request.
 
-The only user-selectable cleanup policies remain:
+The configurable cleanup policies are:
 
-- the existing operator and cluster volume policy
-- the existing direct application-credential deletion opt-in
+- whether matching volumes and snapshots are deleted
+- whether the dedicated application credential and Secret are deleted
 
-The replacement adds no deletion target, primary Kubernetes kind, CRD, skip switch, force-finalize switch, or policy annotation.
-Complete inventory, shared-resource checks, retries, and restart checkpoints are fixed safety rules rather than new user policies.
+There is no Janitor CRD, cleanup-skip option or force-finalize policy.
 
-## Python policy carried into the replacement
+## Supported behavior
 
-| Area | Replacement contract |
+| Area | Go controller contract |
 | --- | --- |
 | Watched resource | Watch `OpenStackCluster` objects in all namespaces |
 | Finalizer | Keep the exact `janitor.capi.stackhpc.com` value so the Go controller can adopt Python-managed objects |
@@ -46,7 +39,7 @@ Complete inventory, shared-resource checks, retries, and restart checkpoints are
 | Request timeout | Use 60 seconds |
 | Cinder catalog | Try `volumev3`, then `block-storage`; fail if neither has a usable endpoint |
 | Floating IP | Keep the exact Python description prefix and cluster-name suffix |
-| Service load balancer | Keep the exact `kube_service_<cluster>_` name selector, remove the CAPO API server load balancer gate, and apply the OCCM shared-LB veto |
+| Service load balancer | Select `kube_service_<cluster>_` names independently of CAPO API server LB state; preserve protected shared LBs |
 | Service security group | Keep the exact Python description prefix and cluster-name suffix |
 | Volume and snapshot | Keep the exact cluster metadata, volume policy, and case-sensitive volume keep rule |
 | Resource order | Complete the read-only shared-LB/FIP preflight, then process floating IP, load balancer, security group, snapshot, and volume phases |
@@ -58,48 +51,31 @@ Complete inventory, shared-resource checks, retries, and restart checkpoints are
 
 ## Cluster name ownership boundary
 
-The effective cluster name is the primary ownership key for the legacy selectors.
-Every floating IP, load balancer, security group, snapshot, and volume selector depends on this exact value.
-It must match the cluster name used by OCCM and Cinder CSI when they created the resources.
-
-Workload cluster names must be unique within one OpenStack project.
-The Janitor does not use an immutable workload-cluster UID stored on each OpenStack resource, so duplicate names can make ownership ambiguous.
-An empty name blocks discovery, and the replacement must not use fuzzy matching to compensate for a missing or incorrect name.
-Release validation must cover the configured name used by the CAPI object, OCCM, and Cinder CSI.
+The cluster name must match OCCM and Cinder CSI and be unique within its OpenStack project.
+The selectors do not use an immutable workload-cluster UID, so duplicate names can match another cluster's resources.
+An empty name blocks discovery.
+See the [ownership rules](resource-ownership-matrix.md#outer-boundary) for name resolution and exact selectors.
 
 ## Load balancer correction and shared ownership
 
-The released Python controller gates workload LB cleanup on CAPO API server load balancer fields.
-That gate was added in [PR #218](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/218) and can leave OCCM workload LBs behind when the API server uses another exposure mechanism.
-[PR #261](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/261) removed the gate, but it also swallowed Octavia list failures.
+Go checks workload load balancers independently of CAPO API server LB state.
+The [Python gate](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/218) could leave workload LBs behind.
+Its [later removal](https://github.com/azimuth-cloud/cluster-api-janitor-openstack/pull/261) also ignored Octavia list failures; Go returns those errors.
 
-The Go controller keeps the gate removal and does not copy the fail-open error handling:
+The legacy `kube_service_<cluster>_` name prefix selects candidates.
+OCCM ownership tags then determine whether the LB is shared with another cluster.
+A foreign or malformed reserved tag preserves the LB and its VIP floating IP.
+When tags are read successfully and contain no reserved ownership tag, the legacy name selector applies.
+Pool members and ports are not ownership evidence.
 
-1. list every load balancer page in the authenticated project
-2. select candidates by the exact Python `kube_service_<cluster>_` name prefix
-3. read the complete OCCM ownership tag set and VIP port for every candidate
-4. complete the LB-to-floating-IP association before the first mutation
-
-OCCM uses `kube_service_<cluster>_<namespace>_<service>` tags to track Service ownership and shared LBs.
-Pool members and member ports are not ownership evidence and must not override the OCCM tags.
-
-The deletion rule is:
-
-- delete a name-selected LB when every well-formed reserved ownership tag belongs to the target cluster name
-- preserve the whole LB and its VIP floating IP when any reserved tag belongs to another cluster
-- preserve the whole LB and its VIP floating IP when a reserved tag is malformed or cannot be classified
-- keep the Python name-only behavior when tag data is read successfully and contains no reserved ownership tag
-- block before mutation when LB, tag, VIP port, floating-IP association, or pagination data is incomplete
-
-Several Services from the same workload cluster may therefore share an LB that is deleted with the cluster.
-An LB shared with a different workload cluster is not deleted.
-The uniqueness requirement for workload cluster names in a project is a precondition for this cluster-name-based tag rule.
+Complete LB, tag, VIP port and floating-IP inventories are required before mutation.
+The [shared-LB rules](resource-ownership-matrix.md#shared-load-balancer-floating-ip) define the tag checks and FIP associations.
 
 ## Octavia capability and error handling
 
 A successful complete inventory with no matching LB is a normal no-op.
 An inventory failure is not evidence that no LB exists.
-The replacement does not add a configurable LB skip policy.
+There is no configurable LB skip policy.
 
 | Observation | Result |
 | --- | --- |
@@ -108,13 +84,10 @@ The replacement does not add a configurable LB skip policy.
 | Exact DELETE `404` for an already-selected LB | Treat the LB as absent and continue verification |
 | A selected LB remains after an accepted delete | Requeue and verify again |
 
-CAPO API server load balancer fields never stand in for these observations.
-
 ## Application credential cleanup
 
-Application credential deletion is the final OpenStack operation because it removes the controller's ability to inspect and clean the project.
-If resource cleanup fails or inventory is incomplete, the controller retains the application credential, Secret, and finalizer so that cleanup can be retried.
-It must not delete the credential from a `finally`-style path after partial cleanup.
+Application credential deletion is the last OpenStack operation.
+If resource cleanup fails or inventory is incomplete, the controller retains the credential, Secret and finalizer for retry.
 
 The credential transition requires all of the following:
 
@@ -134,7 +107,7 @@ If another reference exists, the controller preserves the credential and Secret 
 It does not create a checkpoint in this case.
 A list failure returns an error and retains the finalizer without deleting the credential or Secret.
 
-The controller records a versioned checkpoint on the `OpenStackCluster` before each irreversible transition:
+Cleanup progress is stored in the `janitor.capi.stackhpc.com/credential-cleanup` annotation on the `OpenStackCluster`:
 
 1. after fresh complete inventory is empty and the Janitor is the sole finalizer, record `credentialDeleteStarted`, then return
 2. delete the exact application credential; on exact `204` or an exact bound-credential `404`, record `secretDeleteStarted`, then return
@@ -157,8 +130,7 @@ At or after `credentialDeleteStarted`, any binding change remains blocked for ma
 
 The reference check covers only direct Secret references in the same namespace.
 It does not resolve `ClusterIdentity` references or find the same application credential copied into other Secrets.
-Listing references and deleting a credential or Secret are separate operations, so do not create or rebind references after credential cleanup starts.
-The guard cannot restore a credential that has already been deleted.
+Reference checks and deletion are separate API calls; do not create or rebind references after credential cleanup starts.
 If two clusters are deleted concurrently, both may observe the other reference, preserve the credential and Secret, and finish their own cleanup, leaving the shared credential and Secret for manual cleanup.
 
 ## Retry and change control
@@ -167,7 +139,4 @@ Reconcile must never sleep, poll in a loop, or write retry annotations.
 Expected waits use `RequeueAfter`; operational failures return errors for bounded per-object workqueue backoff.
 No timeout or automatic force-finalize path may convert unknown cleanup into success.
 
-The first validation lane uses a stable CAPO `v0.14.x` release with `OpenStackCluster` `v1beta1` and a direct Secret.
-Exact deployment versions are test fixtures recorded with release evidence, not permanent compatibility constraints on future Janitor development.
-
-A future scope change requires its own ownership rules, negative fixtures, migration assessment, and maintainer agreement.
+Changes to cleanup scope require ownership tests, migration review and maintainer agreement.
